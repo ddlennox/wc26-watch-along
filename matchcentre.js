@@ -17,8 +17,10 @@
 
   // ---- fixtures shown before the live feed is switched on ----
   var FALLBACK = [
-    { id: "fx-che", utc: "2026-10-31T12:30:00Z", home: "Chelsea", away: "Man United", channel: "TNT" },
-    { id: "fx-tot", utc: "2026-10-31T17:30:00Z", home: "Tottenham", away: "Crystal Palace", channel: "Sky" }
+    { id: "fx-tot", utc: "2026-12-03T20:00:00Z", home: "Tottenham", away: "Fulham", channel: "Sky" },
+    { id: "fx-che", utc: "2026-12-05T12:30:00Z", home: "Chelsea", away: "Liverpool", channel: "TNT" },
+    { id: "fx-mun", utc: "2026-12-05T15:00:00Z", home: "Man United", away: "Coventry City", channel: "Not on UK TV" },
+    { id: "fx-cry", utc: "2026-12-05T15:00:00Z", home: "Aston Villa", away: "Crystal Palace", channel: "Not on UK TV" }
   ];
 
   // ---- rough club strength for auto-generated fun odds (0-100) ----

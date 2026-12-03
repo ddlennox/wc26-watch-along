@@ -148,9 +148,11 @@
 
   // ---------- tap-to-plan ----------
   var MATCH_DATES = {
-    "Chelsea v Man Utd": "2026-10-31T12:30:00Z",
-    "Middlesbrough v Charlton": "2026-10-31T15:00:00Z",
-    "Spurs v Crystal Palace": "2026-10-31T17:30:00Z",
+    "Spurs v Fulham": "2026-12-03T20:00:00Z",
+    "Chelsea v Liverpool": "2026-12-05T12:30:00Z",
+    "Man Utd v Coventry": "2026-12-05T15:00:00Z",
+    "Aston Villa v Crystal Palace": "2026-12-05T15:00:00Z",
+    "Birmingham v Charlton": "2026-12-05T15:00:00Z",
     "Opening night": "2026-08-21T19:00:00Z"
   };
   function matchDateFor(m) { return MATCH_DATES[m] || null; }
