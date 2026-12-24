@@ -1,88 +1,38 @@
 import { getStore } from "@netlify/blobs";
+import { json, text, needsCode, readAll } from "../lib/shared.mjs";
 
-// Shared fun-money betting for the group. NO REAL MONEY — everyone starts with
-// a pot of fun-coins, places Win/Draw/Win bets at the odds shown, and the
-// function auto-settles them from the live results cache written by scores.mjs.
+// Shared fun-coin betting. NO REAL MONEY. Everyone starts with the same pot and
+// bets win/draw/win. Bets settle from the results saved by scores.mjs.
+//
+// A balance is never stored, it's added up from the bets each time. That way two
+// phones settling the same bet at the same moment can't pay it out twice.
 
-const START_BALANCE = 1000;
-const MIN_STAKE = 1;
+const START = 1000;
+const MAX_PLAYERS = 100;
 
 const bets = () => getStore({ name: "wc-bets", consistency: "strong" });
-const scores = () => getStore({ name: "wc-scores", consistency: "strong" });
+const scores = () => getStore({ name: "pl-scores", consistency: "strong" });
+const saved = (key) => scores().get(key, { type: "json" }).catch(() => null);
 
-const json = (data, status = 200) =>
-  new Response(JSON.stringify(data), {
-    status,
-    headers: { "content-type": "application/json", "cache-control": "no-store" },
-  });
-
-const cleanName = (s) => String(s || "").trim().slice(0, 24);
-
-async function getPlayer(s, name) {
-  const key = "player:" + name.toLowerCase();
-  let p = await s.get(key, { type: "json" });
-  if (!p) p = { name, balance: START_BALANCE, created: Date.now() };
-  // keep display name fresh to whatever they last typed
-  p.name = name;
-  return { key, p };
+export function settleBet(bet, r) {
+  if (bet.status !== "open" || !r?.finished) return false;
+  bet.status = !r.winner ? "void" : bet.selection === r.winner ? "won" : "lost";
+  bet.returned = bet.status === "won" ? Math.round(bet.stake * bet.odds) : bet.status === "void" ? bet.stake : 0;
+  bet.result = { h: r.h, a: r.a, winner: r.winner };
+  bet.settledAt = Date.now();
+  return true;
 }
 
-async function listAll(s) {
-  const players = [];
-  const allBets = [];
-  const { blobs } = await s.list();
-  for (const b of blobs) {
-    if (b.key.startsWith("player:")) {
-      const p = await s.get(b.key, { type: "json" });
-      if (p) players.push(p);
-    } else if (b.key.startsWith("bet:")) {
-      const bet = await s.get(b.key, { type: "json" });
-      if (bet) allBets.push(bet);
-    }
-  }
-  return { players, allBets };
-}
+export const balanceOf = (name, all) =>
+  all.filter((b) => (b.who || "").toLowerCase() === name.toLowerCase())
+    .reduce((sum, b) => sum - b.stake + (b.returned || 0), START);
 
-// Settle any open bets whose match has finished. Returns number settled.
-async function settle(s) {
-  let cache;
-  try {
-    cache = await scores().get("results", { type: "json" });
-  } catch (e) {
-    cache = null;
+async function load(s) {
+  const [players, all, res] = await Promise.all([readAll(s, "player:"), readAll(s, "bet:"), saved("results")]);
+  for (const bet of all) {
+    if (settleBet(bet, res?.results?.[bet.matchId])) await s.setJSON("bet:" + bet.id, bet);
   }
-  const results = cache?.results || {};
-  if (!Object.keys(results).length) return 0;
-
-  const { blobs } = await s.list({ prefix: "bet:" });
-  let settled = 0;
-  for (const b of blobs) {
-    const bet = await s.get(b.key, { type: "json" });
-    if (!bet || bet.status !== "open") continue;
-    const r = results[bet.matchId];
-    if (!r || !r.finished) continue;
-
-    const { key, p } = await getPlayer(s, bet.who);
-    if (r.winner && bet.selection === r.winner) {
-      bet.status = "won";
-      bet.returned = Math.round(bet.stake * bet.odds);
-      p.balance += bet.returned; // stake + profit (decimal odds include stake)
-    } else if (r.winner) {
-      bet.status = "lost";
-      bet.returned = 0;
-    } else {
-      // finished with no recorded winner: refund to be safe
-      bet.status = "void";
-      bet.returned = bet.stake;
-      p.balance += bet.stake;
-    }
-    bet.result = { h: r.h, a: r.a, winner: r.winner };
-    bet.settledAt = Date.now();
-    await s.setJSON(key, p);
-    await s.setJSON(b.key, bet);
-    settled++;
-  }
-  return settled;
+  return { players, all };
 }
 
 export default async (req) => {
@@ -90,88 +40,60 @@ export default async (req) => {
     const s = bets();
 
     if (req.method === "GET") {
-      await settle(s);
-      const { players, allBets } = await listAll(s);
-      players.sort((a, b) => b.balance - a.balance);
-      allBets.sort((a, b) => (b.placed || 0) - (a.placed || 0));
-      return json({ players, bets: allBets, start: START_BALANCE });
+      const { players, all } = await load(s);
+      all.sort((a, b) => (b.placed || 0) - (a.placed || 0));
+      const table = players.map((p) => ({ name: p.name, balance: balanceOf(p.name, all) }))
+        .sort((a, b) => b.balance - a.balance);
+      return json({ players: table, bets: all, start: START });
+    }
+    if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
+
+    const blocked = needsCode(req);
+    if (blocked) return blocked;
+    const body = await req.json().catch(() => ({}));
+    const name = text(body?.name, 24);
+    if (!name) return json({ error: "Pop your name in first." }, 400);
+    const key = "player:" + name.toLowerCase();
+
+    const { players, all } = await load(s);
+    const known = players.some((p) => p.name.toLowerCase() === name.toLowerCase());
+    if (!known && players.length >= MAX_PLAYERS) return json({ error: "The leaderboard's full." }, 400);
+
+    if (body.action === "ensure") {
+      if (!known) await s.setJSON(key, { name, created: Date.now() });
+      return json({ ok: true });
     }
 
-    if (req.method === "POST") {
-      const body = await req.json();
-      const action = body.action;
+    if (body.action === "place") {
+      const want = body.bet || {};
+      const matchId = String(want.matchId || "");
+      const book = (await saved("book"))?.book || {};
+      const game = Object.hasOwn(book, matchId) ? book[matchId] : null;
+      if (!game) return json({ error: "That game isn't open for bets." }, 400);
+      if (new Date(game.utc).getTime() <= Date.now()) return json({ error: "Too late, it's kicked off." }, 400);
+      if (!["HOME", "DRAW", "AWAY"].includes(want.selection)) return json({ error: "Pick a result first." }, 400);
+      const odds = game.odds[want.selection];
+      if (Math.abs(Number(want.odds) - odds) > 0.001)
+        return json({ error: "The odds have changed to " + odds.toFixed(2) + ". Close this and tap again.", oddsChanged: true }, 409);
+      const stake = Number(want.stake);
+      if (!Number.isInteger(stake) || stake < 1) return json({ error: "Stake at least 1 coin, in whole coins." }, 400);
+      const balance = balanceOf(name, all);
+      if (stake > balance) return json({ error: "You only have " + balance + " fun-coins." }, 400);
 
-      if (action === "prune") {
-        // Remove no-bet players whose name is a prefix of a longer player's name
-        // (clears partial-name leaderboard junk like D / Da / Dav before "David").
-        const { players, allBets } = await listAll(s);
-        const bettors = new Set(allBets.map((b) => (b.who || "").toLowerCase()));
-        const names = players.map((p) => (p.name || "").toLowerCase());
-        let removed = 0;
-        for (const p of players) {
-          const lc = (p.name || "").toLowerCase();
-          if (bettors.has(lc)) continue;
-          if (names.some((n) => n !== lc && n.startsWith(lc))) {
-            await s.delete("player:" + lc);
-            removed++;
-          }
-        }
-        return json({ ok: true, removed });
-      }
-
-      const name = cleanName(body.name);
-      if (!name) return json({ error: "name required" }, 400);
-
-      if (action === "ensure") {
-        const { key, p } = await getPlayer(s, name);
-        await s.setJSON(key, p);
-        return json({ ok: true, player: p });
-      }
-
-      if (action === "place") {
-        const bet = body.bet || {};
-        const stake = Math.floor(Number(bet.stake));
-        const odds = Number(bet.odds);
-        const selection = bet.selection;
-        if (!bet.matchId) return json({ error: "missing match" }, 400);
-        if (!["HOME", "DRAW", "AWAY"].includes(selection))
-          return json({ error: "bad selection" }, 400);
-        if (!(odds > 1) || odds > 1000) return json({ error: "bad odds" }, 400);
-        if (!(stake >= MIN_STAKE)) return json({ error: "stake too small" }, 400);
-
-        // Can't bet on a match that's already finished.
-        const cache = await scores().get("results", { type: "json" }).catch(() => null);
-        if (cache?.results?.[bet.matchId]?.finished)
-          return json({ error: "match already finished" }, 400);
-
-        const { key, p } = await getPlayer(s, name);
-        if (stake > p.balance) return json({ error: "not enough fun-coins" }, 400);
-
-        p.balance -= stake;
-        const id = "b_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
-        const record = {
-          id,
-          who: name,
-          matchId: bet.matchId,
-          matchLabel: String(bet.matchLabel || "").slice(0, 60),
-          selection,
-          selLabel: String(bet.selLabel || "").slice(0, 30),
-          odds,
-          stake,
-          status: "open",
-          placed: Date.now(),
-        };
-        await s.setJSON(key, p);
-        await s.setJSON("bet:" + id, record);
-        return json({ ok: true, balance: p.balance, bet: record });
-      }
-
-      return json({ error: "unknown action" }, 400);
+      const bet = {
+        id: "b_" + Date.now() + "_" + crypto.randomUUID().slice(0, 8),
+        who: name, matchId, matchLabel: game.home + " v " + game.away, selection: want.selection,
+        selLabel: want.selection === "DRAW" ? "Draw" : (want.selection === "HOME" ? game.home : game.away) + " win",
+        odds, stake, status: "open", placed: Date.now(),
+      };
+      if (!known) await s.setJSON(key, { name, created: Date.now() });
+      await s.setJSON("bet:" + bet.id, bet);
+      return json({ ok: true, balance: balance - stake, bet });
     }
-
-    return json({ error: "method not allowed" }, 405);
+    return json({ error: "unknown action" }, 400);
   } catch (err) {
-    return json({ error: "server error", detail: String(err) }, 500);
+    console.error("bets", err);
+    return json({ error: "Something went wrong. Try again in a sec." }, 500);
   }
 };
 
