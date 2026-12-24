@@ -1,7 +1,8 @@
 /* ===== Match Centre side panel + fun-coin betting =====
    NO REAL MONEY. Everyone starts with a pot of fun-coins, bets Win/Draw/Win
    on matches at the odds shown, and bets auto-settle from the live feed.
-   Talks to /api/scores (live feed) and /api/bets (shared fun-coin store). */
+   Talks to /api/scores (live feed and odds) and /api/bets (fun-coin store).
+   Shares each scores result with app.js through the "pk:scores" event. */
 (function () {
   "use strict";
 
@@ -15,43 +16,6 @@
     try { return (localStorage.getItem("wcwa::me") || "").trim(); } catch (e) { return ""; }
   }
 
-  // ---- fixtures shown before the live feed is switched on ----
-  var FALLBACK = [
-    { id: "fx-tot", utc: "2026-12-03T20:00:00Z", home: "Tottenham", away: "Fulham", channel: "Sky" },
-    { id: "fx-che", utc: "2026-12-05T12:30:00Z", home: "Chelsea", away: "Liverpool", channel: "TNT" },
-    { id: "fx-mun", utc: "2026-12-05T15:00:00Z", home: "Man United", away: "Coventry City", channel: "Not on UK TV" },
-    { id: "fx-cry", utc: "2026-12-05T15:00:00Z", home: "Aston Villa", away: "Crystal Palace", channel: "Not on UK TV" }
-  ];
-
-  // ---- rough club strength for auto-generated fun odds (0-100) ----
-  var RATING = {
-    arsenal: 90, "man city": 89, "manchester city": 89, liverpool: 89, chelsea: 85,
-    "man united": 82, "manchester united": 82, newcastle: 83, "aston villa": 82,
-    tottenham: 81, "spurs": 81, brighton: 79, "crystal palace": 79, bournemouth: 78,
-    "nottingham forest": 78, "nott'm forest": 78, nottingham: 78, brentford: 77,
-    fulham: 77, everton: 76, "west ham": 76, wolves: 73, "leeds united": 73, leeds: 73,
-    sunderland: 72, burnley: 71, "coventry city": 71, coventry: 71,
-    "ipswich town": 72, ipswich: 72, "hull city": 70, hull: 70
-  };
-  function ratingFor(name) {
-    var k = (name || "").toLowerCase().trim();
-    return RATING[k] != null ? RATING[k] : 72;
-  }
-
-  // No curated prices for the Prem — the model prices every game from club strength.
-  function curatedOdds() { return null; }
-
-  // model odds for any other match
-  function modelOdds(home, away) {
-    var d = ratingFor(home) - ratingFor(away);
-    var e = 1 / (1 + Math.pow(10, -d / 20));            // home win-share
-    var pDraw = Math.max(0.10, 0.30 - 0.40 * Math.abs(e - 0.5));
-    var pHome = (1 - pDraw) * e, pAway = (1 - pDraw) * (1 - e);
-    var price = function (p) { return Math.min(26, Math.max(1.05, Math.round((1 / p) * 0.95 * 100) / 100)); };
-    return { home: price(pHome), draw: price(pDraw), away: price(pAway) };
-  }
-  function oddsFor(home, away) { return curatedOdds(home, away) || modelOdds(home, away); }
-
   // ---- small helpers ----
   function esc(s) {
     return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
@@ -61,8 +25,8 @@
   function el(html) { var t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstChild; }
   function fmtTime(utc) {
     var d = new Date(utc);
-    return d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }) +
-      " · " + d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+    return d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "Europe/London" }) +
+      " · " + d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/London" });
   }
   function countdown(utc) {
     var diff = new Date(utc) - new Date();
@@ -204,10 +168,7 @@
     if (!name || name === ensured) return;
     ensured = name;
     try {
-      await fetch(BETS_URL, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "ensure", name: name })
-      });
+      await window.pkFetch(BETS_URL, { method: "POST", quiet: true, body: { action: "ensure", name: name } });
       loadBets();
     } catch (e) { ensured = ""; }
   }
@@ -221,22 +182,16 @@
     if (stake > myBalance()) { errEl.textContent = "You only have " + myBalance() + " fun-coins."; return; }
     var go = dom.modal.querySelector("#mc-go"); go.disabled = true; go.textContent = "Placing…";
     try {
-      var r = await fetch(BETS_URL, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "place", name: name,
-          bet: { matchId: pending.matchId, matchLabel: pending.matchLabel, selection: pending.selection, selLabel: pending.selLabel, odds: pending.odds, stake: stake }
-        })
-      });
-      var j = await r.json();
-      if (!r.ok || j.error) { errEl.textContent = j.error || "Could not place bet."; }
-      else { closeBet(); await loadBets(); TAB = "bets"; dom.panel.querySelectorAll(".mc-tabs button").forEach(function (x) { x.classList.toggle("on", x.dataset.tab === "bets"); }); render(); }
-    } catch (e) { errEl.textContent = "Network error — try again."; }
+      await window.pkFetch(BETS_URL, { method: "POST", body: {
+        action: "place", name: name,
+        bet: { matchId: pending.matchId, selection: pending.selection, odds: pending.odds, stake: stake }
+      } });
+      closeBet(); await loadBets(); TAB = "bets";
+      dom.panel.querySelectorAll(".mc-tabs button").forEach(function (x) { x.classList.toggle("on", x.dataset.tab === "bets"); });
+      render();
+    } catch (e) { errEl.textContent = e.message; if (e.data && e.data.oddsChanged) loadScores(); }
     go.disabled = false; go.textContent = "Place bet";
   }
-
-  // host city for the games we know (the free feed doesn't carry venues)
-  function cityFor() { return null; }
 
   // ---- rendering ----
   function matchRow(m, opts) {
@@ -245,10 +200,7 @@
     var tags = "";
     if (live) tags += '<span class="tag live">' + esc(m.label || "LIVE") + "</span>";
     if (done && m.hScore != null) tags += '<span class="tag">FT</span>';
-    if (m.group) tags += '<span class="tag">' + esc(m.group.replace("GROUP_", "Grp ")) + "</span>";
-    if (m.channel) tags += '<span class="tag ch">' + esc(m.channel) + "</span>";
-    var city = m.venue || cityFor(m.home, m.away);
-    if (city) tags += '<span class="tag">📍 ' + esc(city) + "</span>";
+    if (!live && !done && window.tvFor) tags += '<span class="tag ch">' + esc(window.tvFor(m.home + " v " + m.away, m.utc)) + "</span>";
     if (!live && !done) tags += '<span class="tag">' + esc(fmtTime(m.utc)) + "</span>";
 
     var html =
@@ -257,12 +209,12 @@
         '<div class="mrow"><span class="side">' + esc(m.away) + '</span><span class="sc">' + (live || done ? esc(String(m.aScore != null ? m.aScore : "-")) : "") + '</span></div>' +
         '<div class="meta">' + tags + "</div>";
 
-    if (!done) {
-      var o = oddsFor(m.home, m.away);
-      html += '<div class="mc-odds">' +
-        oddBtn(m, "HOME", m.home, o.home) +
-        oddBtn(m, "DRAW", "Draw", o.draw) +
-        oddBtn(m, "AWAY", m.away, o.away) +
+    if (!done && !live) {
+      var o = m.odds;
+      if (o && new Date(m.utc) > new Date()) html += '<div class="mc-odds">' +
+        oddBtn(m, "HOME", m.home, o.HOME) +
+        oddBtn(m, "DRAW", "Draw", o.DRAW) +
+        oddBtn(m, "AWAY", m.away, o.AWAY) +
         "</div>";
       html += '<button class="mc-plan" type="button">📌 Plan to watch this</button>';
     }
@@ -283,7 +235,7 @@
     return node;
   }
   function oddBtn(m, sel, label, dec) {
-    var lab = sel === "DRAW" ? "Draw" : esc(label) + " win";
+    var lab = sel === "DRAW" ? "Draw" : label + " win";
     return '<button data-sel="' + sel + '" data-lab="' + esc(lab) + '" data-odds="' + dec + '">' +
       '<span class="pick">' + (sel === "DRAW" ? "Draw" : esc(label)) + '</span><span class="dec">' + dec.toFixed(2) + "</span></button>";
   }
@@ -291,11 +243,7 @@
   function renderScores() {
     var f = document.createDocumentFragment();
     if (!SC.configured) {
-      f.appendChild(el('<div class="mc-empty">Live scores switch on once the API key is added. Showing fixtures for now.</div>'));
-      f.appendChild(el('<div class="mc-section-t">Upcoming</div>'));
-      var up = FALLBACK.filter(function (x) { return new Date(x.utc) > new Date(); });
-      if (!up.length) up = FALLBACK;
-      up.forEach(function (m) { f.appendChild(matchRow(m, {})); });
+      f.appendChild(el('<div class="mc-empty">Live scores aren\'t loading right now. Trying again every minute.</div>'));
       dom.scroll.innerHTML = ""; dom.scroll.appendChild(f); return;
     }
     var engIds = {};
@@ -305,7 +253,7 @@
       f.appendChild(el(
         '<div class="mc-next"><div class="when">Up next</div>' +
         '<div class="teams">' + esc(next.home) + " v " + esc(next.away) +
-        (next.channel ? '<span class="ch">' + esc(next.channel) + "</span>" : "") + "</div>" +
+        (window.tvFor ? '<span class="ch">' + esc(window.tvFor(next.home + " v " + next.away, next.utc)) + "</span>" : "") + "</div>" +
         '<div class="cd" data-utc="' + esc(next.utc) + '">' + countdown(next.utc) + "</div></div>"
       ));
     }
@@ -405,13 +353,13 @@
       var r = await fetch(SCORES_URL, { cache: "no-store" });
       var j = await r.json();
       SC = { configured: !!j.configured, live: j.live || [], upcoming: j.upcoming || [], recent: j.recent || [], featured: j.featured || [] };
+      if (j.configured && !j.error) document.dispatchEvent(new CustomEvent("pk:scores", { detail: j }));
     } catch (e) { SC.configured = false; }
     render();
   }
   async function loadBets() {
     try {
-      var r = await fetch(BETS_URL, { cache: "no-store" });
-      var j = await r.json();
+      var j = await window.pkFetch(BETS_URL);
       BT = { players: j.players || [], bets: j.bets || [], start: j.start || 1000 };
     } catch (e) { /* keep last */ }
     render();
@@ -429,8 +377,9 @@
     loadScores();
     ensurePlayer();
     loadBets();
-    setInterval(loadScores, SCORES_EVERY);
-    setInterval(loadBets, BETS_EVERY);
+    setInterval(function () { if (!document.hidden) loadScores(); }, SCORES_EVERY);
+    setInterval(function () { if (!document.hidden) loadBets(); }, BETS_EVERY);
+    document.addEventListener("visibilitychange", function () { if (!document.hidden) { loadScores(); loadBets(); } });
     setInterval(tickCountdown, 1000);
   }
 
