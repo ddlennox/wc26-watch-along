@@ -1,9 +1,12 @@
 {
-  "name": "world-cup-watch-along",
-  "version": "1.0.0",
+  "name": "pub-kickoff",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
-  "description": "Group World Cup 2026 watch-along board, pubs and odds.",
+  "description": "Where the lads are watching the Premier League: fixtures, live scores, pubs and fun-coin bets.",
+  "scripts": {
+    "test": "node --test"
+  },
   "dependencies": {
     "@netlify/blobs": "^8.0.0"
   }

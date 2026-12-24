@@ -1,9 +1,10 @@
 /* Pub Kickoff service worker — makes the site installable & usable offline.
    Network-first for the page shell (so updates show), and it NEVER touches
    /api/ requests so live scores, plans and bets always hit the network. */
-const CACHE = "pk-v3";
+const CACHE = "pk-v4";
 const SHELL = [
-  "/", "/index.html", "/matchcentre.css", "/matchcentre.js", "/extras.js",
+  "/", "/index.html", "/styles.css", "/matchcentre.css", "/week.js", "/pubs.js",
+  "/app.js", "/matchcentre.js", "/extras.js", "/tables.js",
   "/icon.svg", "/icon-192.png", "/icon-512.png", "/manifest.webmanifest"
 ];
 
