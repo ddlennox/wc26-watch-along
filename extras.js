@@ -4,8 +4,7 @@
    - Weather for the chosen town on the match date (free Open-Meteo, no key)
    - Registers the service worker so the site installs as an app
    - Loads tables.js (the live Premier League table)
-   Hooks into the globals defined by index.html's inline script (PUBS, TOWNS,
-   FANZONES, mapsLink, esc) — classic scripts share scope. */
+   Uses PUBS and TOWNS from pubs.js, and mapsLink and matchUtc from app.js. */
 (function () {
   "use strict";
 
@@ -22,7 +21,6 @@
     ".pub .links .pub-plan{color:var(--gold)}" +
     ".pub .links .pub-plan:hover{border-color:var(--gold)}" +
     ".filters .pf-all{border-style:dashed}" +
-    "#fzFilters{margin-bottom:20px}" +
     ".mc-plan{width:100%;margin-top:8px;font-family:inherit;font-weight:700;font-size:12px;letter-spacing:.02em;color:var(--lime);background:transparent;border:1px dashed var(--line-strong);border-radius:8px;padding:7px;cursor:pointer}" +
     ".mc-plan:hover{border-color:var(--lime)}";
   document.head.appendChild(css);
@@ -75,87 +73,8 @@
     });
   }
 
-  // ---------- fan zone filter (All / None, by town) ----------
-  function setupFanzones() {
-    if (typeof FANZONES === "undefined") return;
-    var fzList = $("fzList");
-    if (!fzList) return;
-
-    // Extra Malta (St Julian's / Spinola) fan zones, added here so index.html stays untouched
-    var EXTRA = [
-      { town: "Malta", name: "Spinola Bay Fan Zone", addr: "Spinola Bay, St Julian's, Malta", capacity: "big outdoor screen", tickets: "free", website: "https://spinolacafe.com/live-sports/", desc: "Malta's go-to World Cup spot — a big outdoor screen right on Spinola Bay in the heart of St Julian's, free and buzzing for the big games. (Setup based on previous tournaments; worth a quick check on the 2026 details nearer the time.)", times: "all the big matches" },
-      { town: "Malta", name: "Spinola Cafe & Lounge", addr: "Spinola Bay, St Julian's, Malta", capacity: "indoor + terrace", tickets: "free entry", website: "https://spinolacafe.com/live-sports/", desc: "Big LED screens inside and out overlooking Spinola Bay — food, drinks and every big match, right on the fan-zone strip." },
-      { town: "Malta", name: "Tigullio Fan Zone", addr: "Tigullio Car Park, St Julian's, Malta", capacity: "large outdoor screen", tickets: "free", website: "https://www.independent.com.mt/articles/2010-06-04/others/maltas-largest-outdoor-screen-in-st-julians-during-the-world-cup-275490", desc: "Historically home to Malta's largest outdoor screen during World Cups — a full-HD giant screen and a proper St Julian's crowd. Worth checking it's back for 2026." }
-    ];
-    EXTRA.forEach(function (z) { if (!FANZONES.some(function (x) { return x.name === z.name; })) FANZONES.push(z); });
-
-    var fzTowns = [];
-    FANZONES.forEach(function (z) { if (fzTowns.indexOf(z.town) < 0) fzTowns.push(z.town); });
-    var fzSel = new Set(fzTowns);
-
-    var bar = $("fzFilters");
-    if (!bar) {
-      bar = document.createElement("div");
-      bar.id = "fzFilters";
-      bar.className = "filters";
-      fzList.parentNode.insertBefore(bar, fzList);
-    }
-
-    function fzCard(z) {
-      return '<div class="fz">' +
-        '<span class="fz-town">' + esc(z.town) + "</span>" +
-        '<span class="fz-badge">⚽ Fan Zone</span>' +
-        "<h3>" + esc(z.name) + "</h3>" +
-        '<div class="fz-addr">' + esc(z.addr) + "</div>" +
-        '<div class="fz-desc">' + z.desc + "</div>" +
-        '<div class="fz-detail">' +
-          (z.capacity ? "<span>👥 <b>" + esc(z.capacity) + "</b></span>" : "") +
-          (z.tickets ? "<span>🎟 <b>" + esc(z.tickets) + "</b></span>" : "") +
-          (z.times ? "<span>🕔 " + esc(z.times) + "</span>" : "") +
-        "</div>" +
-        '<div class="fz-links">' +
-          '<a href="' + esc(z.website) + '" target="_blank" rel="noopener">Website &amp; tickets ↗</a>' +
-          '<a href="https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(z.name + " " + z.addr) + '" target="_blank" rel="noopener">Map ↗</a>' +
-        "</div>" +
-      "</div>";
-    }
-
-    function renderFz() {
-      var list = FANZONES.filter(function (z) { return fzSel.has(z.town); });
-      if (!list.length) { fzList.innerHTML = '<div class="empty">No towns selected — tap a town above to show fan zones. 📺</div>'; return; }
-      fzList.innerHTML = list.map(fzCard).join("");
-    }
-
-    function renderFzFilters() {
-      var html = '<button class="pf-all" data-act="all">All</button>' +
-                 '<button class="pf-all" data-act="none">None</button>';
-      html += fzTowns.map(function (t) {
-        return '<button class="' + (fzSel.has(t) ? "active" : "") + '" data-t="' + t + '">' + t + "</button>";
-      }).join("");
-      bar.innerHTML = html;
-      bar.querySelectorAll("button[data-t]").forEach(function (b) {
-        b.onclick = function () {
-          if (fzSel.has(b.dataset.t)) fzSel.delete(b.dataset.t); else fzSel.add(b.dataset.t);
-          renderFzFilters(); renderFz();
-        };
-      });
-      bar.querySelector('[data-act="all"]').onclick = function () { fzTowns.forEach(function (t) { fzSel.add(t); }); renderFzFilters(); renderFz(); };
-      bar.querySelector('[data-act="none"]').onclick = function () { fzSel.clear(); renderFzFilters(); renderFz(); };
-    }
-
-    renderFzFilters(); renderFz();
-  }
-
   // ---------- tap-to-plan ----------
-  var MATCH_DATES = {
-    "Spurs v Fulham": "2026-12-03T20:00:00Z",
-    "Chelsea v Liverpool": "2026-12-05T12:30:00Z",
-    "Man Utd v Coventry": "2026-12-05T15:00:00Z",
-    "Aston Villa v Crystal Palace": "2026-12-05T15:00:00Z",
-    "Birmingham v Charlton": "2026-12-05T15:00:00Z",
-    "Opening night": "2026-08-21T19:00:00Z"
-  };
-  function matchDateFor(m) { return MATCH_DATES[m] || null; }
+  function matchDateFor(m) { return window.matchUtc ? window.matchUtc(m) : null; }
   var currentMatchDate = null;
 
   function scrollToBoard() { var b = $("board"); if (b) b.scrollIntoView({ behavior: "smooth", block: "start" }); }
@@ -248,15 +167,13 @@
   // ---------- wire up ----------
   function init() {
     if ($("pubFilters")) { renderFiltersMulti(); renderPubsMulti(); }
-    setupFanzones();
 
     var pt = $("pTown");
     if (pt) pt.addEventListener("change", updateWeather);
 
     var pm = $("pMatch");
     if (pm) pm.addEventListener("input", function () {
-      var d = matchDateFor(pm.value.trim());
-      if (d) currentMatchDate = d;
+      currentMatchDate = matchDateFor(pm.value.trim());
       updateWeather();
     });
 
