@@ -54,7 +54,10 @@ export default async () => {
 
   try {
     const st = await api("/standings");
-    const table = normTable(st);
+    // The free feed leaves "form" blank, so use the one scores.mjs works out.
+    const form = (await getStore({ name: "pl-scores", consistency: "strong" })
+      .get("form", { type: "json" }).catch(() => null))?.form || {};
+    const table = normTable(st).map((t) => ({ ...t, form: t.form || form[t.tla] || "" }));
     const body = {
       configured: true,
       updated: new Date().toISOString(),
@@ -65,7 +68,8 @@ export default async () => {
   } catch (err) {
     const stale = await s.get("snapshot", { type: "json" }).catch(() => null);
     if (stale) return json(stale.body);
-    return json({ configured: true, error: String(err), table: [] });
+    console.error("standings", err);
+    return json({ configured: true, error: "The live feed isn't answering.", table: [] });
   }
 };
 

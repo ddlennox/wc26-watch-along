@@ -1,80 +1,49 @@
-# World Cup '26 Watch-Along
+# Pub Kickoff
 
-A small group site for coordinating where everyone's watching the 2026 World Cup —
-across Barnstaple, Brighton, Crawley, London, Hale (Altrincham) and the Malta crew.
+Where the lads are watching the Premier League, from Barnstaple to Malta.
+Live at [pubkickoff.com](https://pubkickoff.com).
 
 ## What it does
 
-- **Fixtures** — England's three Group L games with UK kick-off times and channels
-  (Croatia 17 Jun / Ghana 23 Jun / Panama 27 Jun), plus a live countdown to the
-  11 June opener. All games are free-to-air on BBC/ITV.
-- **The Odds** — outright winner prices (Spain, France, England leading) and a
-  win/draw/win strip on each England fixture. For sweepstake banter, not gospel.
-- **The Pubs** — real, football-friendly pubs in all six towns, filterable by town,
-  each with rating and a map link.
-- **Who's Watching Where** — the core feature. Anyone posts a plan (game, town,
-  venue, time, note) and ticks whether others can join. The board is **shared across
-  the whole group** via a serverless function backed by Netlify Blobs, and polls
-  every 20 seconds to stay in sync. Identity is a name stored locally per device.
+- **Fixtures**: the next game for Man Utd, Chelsea, Spurs and Palace, straight from
+  the live feed, plus Charlton's next game from `week.js`.
+- **Match Centre**: live scores, results and fun-coin bets. No real money.
+- **Table and title odds**: the live table, and the latest title prices from `week.js`.
+- **Pubs**: ten football pubs in each of six towns.
+- **Who's Watching Where**: post a plan, join someone else's, share it on WhatsApp.
 
-## Structure
+## Keeping it fresh
 
-```
-index.html                    Front-end (all CSS/JS inline, no build step)
-netlify/functions/plans.mjs   Serverless function: GET/POST/DELETE plans in Netlify Blobs
-package.json                  Declares @netlify/blobs
-netlify.toml                  Points Netlify at the functions folder
-```
+Only `week.js` needs updating by hand: TV picks, Charlton's games and title prices.
+Past games drop off by themselves, so if nobody touches it the site still shows the
+right Premier League fixtures.
 
-## How the data layer works
+## Files
 
-The board talks to `/api/plans`:
-- `GET` returns all plans
-- `POST` upserts one plan (used for both posting and join/leave)
-- `DELETE ?id=` removes one
+| File | What it is |
+| --- | --- |
+| `index.html`, `styles.css` | The page and its look |
+| `week.js` | The hand-updated bits |
+| `pubs.js` | The pubs and towns |
+| `app.js` | Fixtures, countdown, title odds, watch board |
+| `matchcentre.js`, `matchcentre.css` | Scores and bets panel |
+| `extras.js`, `tables.js` | Town filter, weather, league table |
+| `netlify/functions/` | `scores`, `standings`, `plans` and `bets`, each at `/api/<name>` |
+| `netlify/lib/` | Code the functions share, including how odds are worked out |
 
-The function uses one shared Blobs store (`wc-plans`) with strong consistency, so a
-posted plan appears immediately. Netlify injects the Blobs credentials into the
-function at runtime — nothing to configure.
+## Settings (in Netlify)
 
-If `/api/plans` is ever unreachable (e.g. the file is opened straight off disk), the
-front-end quietly falls back to this browser's `localStorage`, so it still runs —
-just per-device instead of shared. The board shows which mode it's in.
+- `FOOTBALL_DATA_TOKEN`: key for football-data.org. Needed for live data.
+- `GROUP_CODE`: optional. Set it and people must enter that code once before they can
+  post, join or bet. Looking around stays open to everyone.
 
-## Deploy
+## Good to know
 
-Plain drag-and-drop won't work here — there's a function with an npm dependency, and
-Netlify Drop doesn't run `npm install`. Use one of these:
+- Bets only count at the odds the server set, and only before kick-off.
+- Plans can only be deleted from the phone or browser that posted them. They hide
+  themselves six hours after kick-off.
+- Names aren't passwords. A mate could still bet as you.
 
-**CLI (quickest):**
-```
-npm install -g netlify-cli
-npm install
-netlify deploy --prod
-```
+## Deploying
 
-**Git (durable, auto-deploys on push):**
-Push this folder to a GitHub repo, then in Netlify: Add new site → Import from Git.
-Leave the build command blank, set publish directory to `.`. Netlify runs
-`npm install` and bundles the function on every push.
-
-**Local test:**
-```
-netlify dev
-```
-Runs the function and a local Blobs store together, so the board works on localhost.
-
-## Known limitations / next steps
-
-- **Open endpoint.** `/api/plans` is currently unauthenticated — anyone with the URL
-  can post or delete. Fine for a mates' PoC; add a shared secret or Netlify Identity
-  before any wider use.
-- **Polling, not real-time.** The board refreshes every 20s. Fine for this; could move
-  to a push approach later if wanted.
-- **Pub data is general.** Listed pubs show football as a rule, but listings aren't
-  confirmed World Cup fixtures — worth a quick call re: late licences (UK pubs can stay
-  open to 2am on home-nation match days).
-- **Ghana odds are indicative** until the books firm up; Croatia and Panama are live prices.
-- **Ideas not yet built:** sweepstake/random-team draw, Golden Boot odds, the full
-  104-match fixture list beyond England.
-```
+Pushing to `main` deploys to Netlify. Run `npm install` then `npm test` first.

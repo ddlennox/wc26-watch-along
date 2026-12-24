@@ -1,159 +1,110 @@
 import { getStore } from "@netlify/blobs";
+import { json } from "../lib/shared.mjs";
+import { ratings, oddsFor } from "../lib/odds.mjs";
 
-// Live + upcoming + recent Premier League matches from football-data.org.
-// Cached in Netlify Blobs for ~45s so a crowd of friends polling at once
-// doesn't blow the free 10-calls/minute limit. Also writes a compact
-// results cache that the betting function reads to auto-settle bets.
+// Live, upcoming and recent Premier League games from football-data.org, cached
+// for 45s so a crowd of friends stays inside the free 10-calls-a-minute limit.
+// It also saves what the other functions need:
+//   results - finished games, used to settle bets
+//   book    - games open for betting, with kick-off and the only odds accepted
+//   form    - last five results per club, for the table
 
 const TOKEN = process.env.FOOTBALL_DATA_TOKEN || "";
 const API = "https://api.football-data.org/v4/competitions/PL/matches";
 const CACHE_MS = 45 * 1000;
+const HOUR = 3600000;
 
-const store = () => getStore({ name: "pl-scores", consistency: "strong" });
-
-const json = (data, status = 200) =>
-  new Response(JSON.stringify(data), {
-    status,
-    headers: { "content-type": "application/json", "cache-control": "no-store" },
-  });
-
-// The clubs the group follows — pinned to the top of the feed.
-const FOLLOWED = ["man united", "manchester united", "chelsea", "tottenham", "crystal palace"];
-const isFollowed = (m) => {
-  const s = ((m.home || "") + " " + (m.away || "")).toLowerCase();
-  return FOLLOWED.some((c) => s.includes(c));
+const OURS = ["MUN", "CHE", "TOT", "CRY"];
+const SHORT = {
+  MUN: "Man Utd", TOT: "Spurs", BHA: "Brighton", NOT: "Forest", LEE: "Leeds",
+  COV: "Coventry", IPS: "Ipswich", HUL: "Hull",
 };
 
-// The free feed doesn't carry UK TV, and Prem rights split across Sky/TNT with
-// the 3pm Saturday blackout, so we don't guess a broadcaster per game here.
-function channelFor() {
-  return null;
-}
+const store = () => getStore({ name: "pl-scores", consistency: "strong" });
+const nameOf = (t) => SHORT[t?.tla] || t?.shortName || t?.name || "TBC";
+const at = (m) => new Date(m.utc).getTime();
+const WINNER = { HOME_TEAM: "HOME", AWAY_TEAM: "AWAY", DRAW: "DRAW" };
 
-function winnerCode(score) {
-  // football-data: HOME_TEAM | AWAY_TEAM | DRAW | null
-  if (!score) return null;
-  if (score.winner === "HOME_TEAM") return "HOME";
-  if (score.winner === "AWAY_TEAM") return "AWAY";
-  if (score.winner === "DRAW") return "DRAW";
-  return null;
-}
-
-function liveLabel(m) {
-  if (m.status === "PAUSED") return "HT";
-  if (m.status === "IN_PLAY") return m.minute ? m.minute + "'" : "LIVE";
-  return "LIVE";
-}
-
-function normalise(matches) {
-  const now = Date.now();
-  const live = [];
-  const upcoming = [];
-  const recent = [];
-  const results = {};
+export function build(matches, now = Date.now()) {
+  const live = [], upcoming = [], recent = [], results = {}, book = {}, form = {};
+  const done = matches.filter((m) => m.status === "FINISHED" || m.status === "AWARDED");
+  const strengths = ratings(done);
 
   for (const m of matches) {
-    const home = m.homeTeam?.shortName || m.homeTeam?.name || "TBC";
-    const away = m.awayTeam?.shortName || m.awayTeam?.name || "TBC";
     const ft = m.score?.fullTime || {};
-    const base = {
-      id: m.id,
-      utc: m.utcDate,
-      status: m.status,
-      stage: m.stage,
-      md: m.matchday || null,
-      home,
-      away,
-      homeTla: m.homeTeam?.tla || "",
-      awayTla: m.awayTeam?.tla || "",
-      hScore: ft.home ?? null,
-      aScore: ft.away ?? null,
-      channel: channelFor(home, away),
-      venue: m.venue || null,
+    const g = {
+      id: m.id, utc: m.utcDate, status: m.status, md: m.matchday || null,
+      home: nameOf(m.homeTeam), away: nameOf(m.awayTeam),
+      homeTla: m.homeTeam?.tla || "", awayTla: m.awayTeam?.tla || "",
+      hScore: ft.home ?? null, aScore: ft.away ?? null,
     };
-
     if (m.status === "IN_PLAY" || m.status === "PAUSED") {
-      live.push({ ...base, label: liveLabel(m) });
-    } else if (m.status === "FINISHED") {
-      recent.push(base);
-      results[m.id] = {
-        finished: true,
-        winner: winnerCode(m.score),
-        h: ft.home ?? null,
-        a: ft.away ?? null,
-        home,
-        away,
-      };
-    } else if (
-      (m.status === "SCHEDULED" || m.status === "TIMED") &&
-      new Date(m.utcDate).getTime() > now - 2 * 60 * 60 * 1000
-    ) {
-      upcoming.push(base);
+      live.push({ ...g, label: m.status === "PAUSED" ? "HT" : m.minute ? m.minute + "'" : "LIVE" });
+    } else if (done.includes(m)) {
+      recent.push(g);
+      results[m.id] = { finished: true, winner: WINNER[m.score?.winner] || null, h: g.hScore, a: g.aScore };
+    } else if (m.status === "CANCELLED") {
+      results[m.id] = { finished: true, winner: null, h: null, a: null };
+    } else if ((m.status === "SCHEDULED" || m.status === "TIMED") && at(g) > now - 2 * HOUR) {
+      g.odds = oddsFor(strengths, m.homeTeam?.id, m.awayTeam?.id);
+      upcoming.push(g);
+      if (at(g) > now) book[m.id] = { utc: g.utc, home: g.home, away: g.away, odds: g.odds };
     }
   }
 
-  upcoming.sort((a, b) => new Date(a.utc) - new Date(b.utc));
-  recent.sort((a, b) => new Date(b.utc) - new Date(a.utc));
-  live.sort((a, b) => new Date(a.utc) - new Date(b.utc));
+  const soonest = (a, b) => at(a) - at(b);
+  live.sort(soonest); upcoming.sort(soonest); recent.sort((a, b) => at(b) - at(a));
 
-  // Our clubs' upcoming games, pinned regardless of the general window.
-  const featured = upcoming.filter(isFollowed).slice(0, 8);
+  for (const g of [...recent].reverse()) {
+    const w = results[g.id].winner;
+    if (!w) continue;
+    (form[g.homeTla] ||= []).push(w === "DRAW" ? "D" : w === "HOME" ? "W" : "L");
+    (form[g.awayTla] ||= []).push(w === "DRAW" ? "D" : w === "AWAY" ? "W" : "L");
+  }
+  for (const k in form) form[k] = form[k].slice(-5).join(",");
+
+  // One card per club we follow: the game they're playing now, or their next one.
+  const plays = (g, c) => g.homeTla === c || g.awayTla === c;
+  const ours = [...new Set(OURS.map((c) => [...live, ...upcoming].find((g) => plays(g, c))).filter(Boolean))].sort(soonest);
+  const featured = upcoming.filter((g) => OURS.some((c) => plays(g, c))).slice(0, 8);
+
+  const next = live[0] || upcoming[0];
+  let round = null;
+  if (next) {
+    // Rearranged games would stretch the dates, so stay within five days of the next one.
+    const days = matches.filter((m) => m.matchday === next.md)
+      .map((m) => m.utcDate).filter((u) => Math.abs(new Date(u) - at(next)) < 5 * 24 * HOUR).sort();
+    round = { md: next.md, from: days[0], to: days[days.length - 1] };
+  }
 
   return {
-    live,
-    upcoming: upcoming.slice(0, 14),
-    recent: recent.slice(0, 10),
-    featured,
-    results,
+    feed: { live, upcoming: upcoming.slice(0, 20), recent: recent.slice(0, 10), ours, featured, round },
+    results, book, form,
   };
 }
 
 export default async () => {
-  // No key configured: tell the front-end so it shows its built-in fixtures.
   if (!TOKEN) return json({ configured: false, updated: new Date().toISOString() });
-
   const s = store();
-
-  // Serve from cache if fresh.
-  try {
-    const cached = await s.get("feed", { type: "json" });
-    if (cached && Date.now() - cached.ts < CACHE_MS) {
-      return json(cached.body);
-    }
-  } catch (e) {
-    /* fall through to a live fetch */
-  }
+  const cached = await s.get("feed", { type: "json" }).catch(() => null);
+  // A copy saved by an older version of this function has no "ours", so rebuild it.
+  if (cached?.body?.ours && Date.now() - cached.ts < CACHE_MS) return json(cached.body);
 
   try {
     const res = await fetch(API, { headers: { "X-Auth-Token": TOKEN } });
-    if (!res.ok) {
-      const stale = await s.get("feed", { type: "json" }).catch(() => null);
-      if (stale) return json(stale.body);
-      return json(
-        { configured: true, error: "upstream", status: res.status, live: [], upcoming: [], recent: [] },
-        200
-      );
-    }
-    const data = await res.json();
-    const n = normalise(data.matches || []);
-    const body = {
-      configured: true,
-      updated: new Date().toISOString(),
-      live: n.live,
-      upcoming: n.upcoming,
-      recent: n.recent,
-      featured: n.featured,
-    };
-    await s.setJSON("feed", { ts: Date.now(), body });
-    await s.setJSON("results", { ts: Date.now(), results: n.results });
+    if (!res.ok) throw new Error("upstream " + res.status);
+    const { feed, results, book, form } = build((await res.json()).matches || []);
+    const ts = Date.now();
+    const body = { configured: true, updated: new Date(ts).toISOString(), ...feed };
+    await Promise.all([
+      s.setJSON("results", { ts, results }), s.setJSON("book", { ts, book }),
+      s.setJSON("form", { ts, form }), s.setJSON("feed", { ts, body }),
+    ]);
     return json(body);
   } catch (err) {
-    const stale = await s.get("feed", { type: "json" }).catch(() => null);
-    if (stale) return json(stale.body);
-    return json(
-      { configured: true, error: "fetch_failed", detail: String(err), live: [], upcoming: [], recent: [] },
-      200
-    );
+    console.error("scores", err);
+    if (cached) return json({ ...cached.body, stale: true });
+    return json({ configured: true, error: "The live feed isn't answering.", live: [], upcoming: [], recent: [], ours: [], featured: [] });
   }
 };
 
