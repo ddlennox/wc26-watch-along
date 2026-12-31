@@ -1,6 +1,6 @@
 /* The only file that needs a human touch. Everything else on the page comes
    from the live feed. Past games drop off by themselves.
-   Last checked: 28 Dec 2026. */
+   Last checked: 31 Dec 2026. */
 const WEEK = {
   // Optional one-liner under the fixtures heading. Leave "" for none.
   note: "",
@@ -8,10 +8,6 @@ const WEEK = {
   // UK TV picks, keyed "Home v Away" exactly as the fixture cards show them.
   // Anything missing shows "Not on UK TV" (Saturday 3pm) or "Check TV listings".
   tv: {
-    "Hull v Leeds": "Sky", "Spurs v Brighton": "Sky", "Everton v Man City": "Sky",
-    "Coventry v Brentford": "Sky", "Crystal Palace v Bournemouth": "Sky", "Fulham v Arsenal": "Sky",
-    "Man Utd v Sunderland": "Sky", "Newcastle v Forest": "Sky", "Aston Villa v Liverpool": "Sky",
-    "Ipswich v Chelsea": "Sky",
     "Leeds v Everton": "Sky", "Brighton v Man Utd": "TNT", "Bournemouth v Aston Villa": "Sky",
     "Chelsea v Newcastle": "Sky", "Man City v Spurs": "Sky",
     "Arsenal v Brentford": "Sky", "Brighton v Bournemouth": "Sky", "Everton v Aston Villa": "Sky",
@@ -25,12 +21,21 @@ const WEEK = {
     "Man Utd v Liverpool": "Sky", "Leeds v Chelsea": "Sky",
     "Liverpool v Everton": "TNT", "Chelsea v Forest": "Sky", "Bournemouth v Fulham": "Sky",
     "Coventry v Leeds": "Sky", "Hull v Crystal Palace": "Sky", "Spurs v Sunderland": "Sky",
-    "Man City v Arsenal": "Sky", "Brentford v Man Utd": "Sky"
+    "Man City v Arsenal": "Sky", "Brentford v Man Utd": "Sky",
+    "Leeds v Bournemouth": "Sky", "Ipswich v Spurs": "TNT", "Man Utd v Chelsea": "Sky",
+    "Everton v Newcastle": "Sky", "Fulham v Man City": "Sky", "Arsenal v Liverpool": "Sky",
+    "Aston Villa v Bournemouth": "TNT", "Crystal Palace v Brentford": "TNT", "Hull v Sunderland": "TNT",
+    "Man Utd v Brighton": "TNT", "Coventry v Liverpool": "TNT", "Everton v Leeds": "TNT",
+    "Fulham v Forest": "TNT", "Newcastle v Chelsea": "TNT", "Spurs v Man City": "TNT",
+    "Ipswich v Arsenal": "TNT",
+    "Arsenal v Fulham": "TNT", "Man City v Newcastle": "Sky", "Liverpool v Hull": "Sky",
+    "Forest v Man Utd": "Sky", "Brighton v Spurs": "Sky",
+    "Fulham v Leeds": "Sky", "Hull v Man City": "TNT", "Spurs v Liverpool": "Sky",
+    "Aston Villa v Chelsea": "Sky", "Man Utd v Arsenal": "Sky"
   },
 
   // Charlton aren't in the free feed. Add games as they're confirmed.
   charlton: [
-    { match: "Norwich v Charlton", utc: "2026-12-29T19:45:00Z", venue: "Carrow Road", tv: "Sky+" },
     { match: "Swansea v Charlton", utc: "2027-01-01T15:00:00Z", venue: "Swansea.com Stadium", tv: "Sky+" },
     { match: "Charlton v Rotherham", utc: "2027-01-09T15:00:00Z", venue: "The Valley", comp: "FA Cup" },
     { match: "Charlton v Watford", utc: "2027-01-17T12:00:00Z", venue: "The Valley", tv: "Sky" },
@@ -46,9 +51,9 @@ const WEEK = {
   ],
 
   // Premier League title prices. Real bookmaker prices only, with the date.
-  outrightDate: "2026-12-27",
+  outrightDate: "2026-12-30",
   outright: [
-    { team: "Arsenal", p: "1/4" }, { team: "Brighton", p: "10/1" }, { team: "Man City", p: "12/1" },
-    { team: "Liverpool", p: "14/1" }
+    { team: "Arsenal", p: "2/9" }, { team: "Liverpool", p: "9/1" }, { team: "Man City", p: "12/1" },
+    { team: "Brighton", p: "14/1" }, { team: "Chelsea", p: "50/1" }
   ]
 };
